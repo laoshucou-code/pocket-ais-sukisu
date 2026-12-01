@@ -7,6 +7,11 @@ name: Build SukiSU for RG52 mini (RK3562)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/build.yml'
+      - 'configs/**'
 
 env:
   KERNEL_REPO: https://github.com/bmdhacks/kernel_rk3562.git
@@ -63,6 +68,11 @@ jobs:
           scripts/config --enable EXT4_FS
           scripts/config --enable KSU_MANUAL_SU
           scripts/config --disable KPM
+          # 设备原内核用 Buildroot gcc 12.3.0 编译；Ubuntu 交叉工具链的
+          # 警告集合不同，WERROR=y 会把新版 warning 变成硬错误。
+          # GCC_PLUGINS 需要交叉工具链 plugin-dev 头文件，Ubuntu 默认没有。
+          scripts/config --disable WERROR
+          scripts/config --disable GCC_PLUGINS
           scripts/config --module KSU
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=aarch64-linux-gnu-gcc-12 olddefconfig
           echo "===== config ====="
@@ -71,7 +81,23 @@ jobs:
 
       - name: Build modules
         working-directory: kernel
-        run: make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=aarch64-linux-gnu-gcc-12 -j"$(nproc)" modules
+        run: |
+          set +e
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=aarch64-linux-gnu-gcc-12 \
+               -j"$(nproc)" modules > ../build-module.log 2>&1
+          RC=$?
+          echo "===== make exit=$RC ====="
+          echo "----- kernel release -----"
+          make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=aarch64-linux-gnu-gcc-12 kernelrelease 2>/dev/null
+          echo "----- tail 60 -----"
+          tail -n 60 ../build-module.log
+          if [ $RC -ne 0 ]; then
+            ERRS=$(grep -iE 'error:|Error [0-9]+|No rule to make|undefined reference|fatal error|Permission denied|cannot find' ../build-module.log | head -80)
+            TAIL=$(tail -n 45 ../build-module.log)
+            MSG=$(printf '%s\n--- TAIL ---\n%s' "$ERRS" "$TAIL" | sed 's/%/%25/g' | sed 's/\r//g' | sed ':a;N;$!ba;s/\n/%0A/g')
+            echo "::error::${MSG:0:55000}"
+            exit $RC
+          fi
 
       - name: Collect
         working-directory: kernel
@@ -143,6 +169,8 @@ jobs:
           scripts/config --enable EXT4_FS
           scripts/config --enable KSU_MANUAL_SU
           scripts/config --disable KPM
+          scripts/config --disable WERROR
+          scripts/config --disable GCC_PLUGINS
           scripts/config --enable KSU
           make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=aarch64-linux-gnu-gcc-12 olddefconfig
           echo "===== config ====="
@@ -152,7 +180,23 @@ jobs:
 
       - name: Build Image
         working-directory: kernel
-        run: make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=aarch64-linux-gnu-gcc-12 -j"$(nproc)" Image
+        run: |
+          set +e
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=aarch64-linux-gnu-gcc-12 \
+               -j"$(nproc)" Image > ../build-image.log 2>&1
+          RC=$?
+          echo "===== make exit=$RC ====="
+          echo "----- kernel release -----"
+          make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=aarch64-linux-gnu-gcc-12 kernelrelease 2>/dev/null
+          echo "----- tail 60 -----"
+          tail -n 60 ../build-image.log
+          if [ $RC -ne 0 ]; then
+            ERRS=$(grep -iE 'error:|Error [0-9]+|No rule to make|undefined reference|fatal error|Permission denied|cannot find' ../build-image.log | head -80)
+            TAIL=$(tail -n 45 ../build-image.log)
+            MSG=$(printf '%s\n--- TAIL ---\n%s' "$ERRS" "$TAIL" | sed 's/%/%25/g' | sed 's/\r//g' | sed ':a;N;$!ba;s/\n/%0A/g')
+            echo "::error::${MSG:0:55000}"
+            exit $RC
+          fi
 
       - name: Verify & collect
         working-directory: kernel
