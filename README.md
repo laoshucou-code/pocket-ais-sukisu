@@ -2,6 +2,19 @@
 
 **完整说明见 [README-LINUX.md](README-LINUX.md)**，这里只放结论。
 
+## 直接下载（不用自己编）
+
+已编译好的内核在 [Releases v3.0.0](https://github.com/laoshucou-code/pocket-ais-sukisu/releases/tag/v3.0.0)：
+
+| 文件 | 说明 |
+|---|---|
+| `Image` | 内核镜像，30,660,616 字节，版本串 `5.10.226-rg52mini-ngp45ht` |
+| `System.map` | 符号表，含 `sys_call_table` |
+| `SHA256SUMS.txt` | 校验值 |
+| `flash-kernel.sh` / `rollback-kernel.sh` | 刷入与回退脚本 |
+
+刷入前务必确认 `sha256sum` 与 `SHA256SUMS.txt` 一致，并先备份 `/mnt/boot/Image`。
+
 > 设备是 AISLPC **Pocket AIS**（4.5" 1024x768 / RK3562 / 2GB）。
 > 内核分支名带 `rg52mini`，是姊妹机型共用的内核，属正常现象。
 
