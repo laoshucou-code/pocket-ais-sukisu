@@ -1,6 +1,9 @@
-# RG52 mini (RK3562) SukiSU Nova 编译工程
+# Pocket AIS (RK3562) SukiSU Nova 编译工程
 
 **完整说明见 [README-LINUX.md](README-LINUX.md)**，这里只放结论。
+
+> 设备是 AISLPC **Pocket AIS**（4.5" 1024x768 / RK3562 / 2GB）。
+> 内核分支名带 `rg52mini`，是姊妹机型共用的内核，属正常现象。
 
 ## 一句话
 

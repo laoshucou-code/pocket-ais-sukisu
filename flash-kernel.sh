@@ -121,6 +121,10 @@ cat <<EOF
 
 或直接运行：bash rollback-kernel.sh
 
-完全黑屏、adb 连不上：进 maskrom，用 RKDevTool 刷官方固件。
+完全黑屏、adb 连不上：
+  1) 拔掉 TF 卡，开机进 eMMC 里的原厂 AisRock
+  2) TF 卡插读卡器，用 Image.orig.bak 覆盖 FAT 分区里的 Image
+  3) 插回开机
+不需要 maskrom，不会变砖。
 ============================================================
 EOF

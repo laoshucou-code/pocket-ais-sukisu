@@ -1,7 +1,13 @@
-# RG52 mini (RK3562) SukiSU Nova 内核 —— 本地 Linux 编译说明
+# Pocket AIS (RK3562) SukiSU Nova 内核 —— 本地 Linux 编译说明
 
-> 设备：Anbernic RG52 mini / RK3562 / GammaOS Core (Android 14)
+> 设备：AISLPC **Pocket AIS** / RK3562 / 4.5" 1024x768 / 2GB RAM
+> 系统：Android 14 GSI (`tdgsi_arm64_ab`)，**装在 TF 卡上**（mmcblk1，119GB）
+> eMMC：3.7GB，保留原厂 AisRock，未改动
 > 现内核：`5.10.226-rg52mini-ngp45ht`，Rockchip BSP，**非 GKI**
+> DTB：`/mnt/boot/rk3562-ngp45ht.dtb`（compatible = `rockchip,rk3562-evb1-lp4x-v10`）
+>
+> 注：内核分支名带 `rg52mini`（同 SoC 的姊妹机型共用内核），但本机是 Pocket AIS。
+> 只替换 `Image`、不动 dtb，硬件适配不受影响。
 
 ---
 
@@ -180,15 +186,13 @@ adb shell "rm -f /mnt/boot/Image && cp /data/boot_backup/Image.orig /mnt/boot/Im
 
 ### 情况 C：完全黑屏、adb 也连不上
 
-只能进 **maskrom** 模式，用 RKDevTool / rkdeveloptool 刷回官方固件。
-你说过可以重写系统，那就是这条路：
+**不会变砖。** Android 整个装在 TF 卡上，eMMC 里还有原厂 AisRock：
 
-1. 断开 USB，设备关机
-2. 按住 RECOVERY/音量键（RG52 mini 通常是按住 `RESET` 孔 + 插 USB）
-3. 电脑端 `rkdeveloptool ld` 能看到 maskrom 设备
-4. 用 GammaOS 官方镜像整包刷回
+1. **拔掉 TF 卡**，开机 → 进 eMMC 的 AisRock（原厂系统，完好）
+2. 把 TF 卡插读卡器 → 打开 FAT 分区（`A96B-415C`）→ 用 `Image.orig.bak` 覆盖 `Image`
+3. 插回 TF 卡，开机
 
-> 事先把 GammaOS Core 的官方 img 下载好放本地，别等出事再找。
+不需要 maskrom，不需要 RKDevTool，不需要重刷固件。
 
 ---
 
