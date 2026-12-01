@@ -1,0 +1,7 @@
+build/
+out/
+out-*/
+*.zip
+*.bak
+Image
+System.map

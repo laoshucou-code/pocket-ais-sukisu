@@ -1,0 +1,180 @@
+name: Build SukiSU for RG52 mini (RK3562)
+
+# 产物两个：
+#   artifact "kernelsu-module"  → kernelsu.ko，先 insmod 验证 CRC，安全
+#   artifact "kernel-image"     → Image，验证通过后再刷
+# 两个 job 并行跑，互不影响。
+
+on:
+  workflow_dispatch:
+
+env:
+  KERNEL_REPO: https://github.com/bmdhacks/kernel_rk3562.git
+  SUKISU_REPO: https://github.com/SukiSU-Nova/SukiSU-Nova.git
+  SUKISU_TAG: v3.0.0
+  LOCALVER: -rg52mini-ngp45ht
+
+jobs:
+  # ---------------- 模块：用于 CRC / vermagic 验证 ----------------
+  module:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Install deps (gcc-12)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bc bison flex libssl-dev libelf-dev lz4 xz-utils \
+            gcc-12-aarch64-linux-gnu binutils-aarch64-linux-gnu device-tree-compiler python3
+          aarch64-linux-gnu-gcc-12 --version | head -1
+
+      - name: Clone sources
+        run: |
+          git clone --depth 1 "$KERNEL_REPO" kernel
+          git clone --depth 1 --branch "$SUKISU_TAG" "$SUKISU_REPO" sukisu
+
+      - name: Integrate SukiSU
+        working-directory: kernel
+        run: |
+          ln -sfn "$(realpath --relative-to=drivers ../sukisu/kernel)" drivers/kernelsu
+          grep -q 'kernelsu' drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
+          grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || printf '\nsource "drivers/kernelsu/Kconfig"\n' >> drivers/Kconfig
+          test -f drivers/kernelsu/Kconfig && echo "symlink OK"
+
+      - name: Configure (module)
+        working-directory: kernel
+        run: |
+          set -e
+          cp ../configs/rg52mini_defconfig .config
+          scripts/config --set-str LOCALVERSION "$LOCALVER"
+          scripts/config --disable LOCALVERSION_AUTO
+          scripts/config --enable KALLSYMS
+          scripts/config --enable KALLSYMS_ALL
+          scripts/config --enable KPROBES
+          scripts/config --enable MODULES
+          scripts/config --enable EXT4_FS
+          scripts/config --enable KSU_MANUAL_SU
+          scripts/config --disable KPM
+          scripts/config --module KSU
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=aarch64-linux-gnu-gcc-12 olddefconfig
+          echo "===== config ====="
+          grep -E '^CONFIG_(KSU|KSU_MANUAL_SU|KALLSYMS|KALLSYMS_ALL|KPROBES|MODULES|EXT4_FS|LOCALVERSION|MODVERSIONS)=' .config
+          grep -q '^CONFIG_KSU=m' .config
+
+      - name: Build modules
+        working-directory: kernel
+        run: make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=aarch64-linux-gnu-gcc-12 -j"$(nproc)" modules
+
+      - name: Collect
+        working-directory: kernel
+        run: |
+          set -e
+          KO=$(find . -name 'kernelsu.ko' | head -1)
+          echo "KO=$KO"
+          ls -l "$KO"
+          mkdir -p ../out-module
+          cp "$KO" ../out-module/kernelsu.ko
+          cp System.map ../out-module/System.map 2>/dev/null || true
+          cp .config ../out-module/.config
+          echo "===== vermagic ====="
+          strings ../out-module/kernelsu.ko | grep -m1 'vermagic' || true
+          echo "===== 期望: vermagic=5.10.226-rg52mini-ngp45ht ====="
+          ls -lh ../out-module
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernelsu-module
+          path: out-module/
+          retention-days: 14
+
+  # ---------------- 内置：最终要刷的 Image ----------------
+  image:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Install deps (gcc-12)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bc bison flex libssl-dev libelf-dev lz4 xz-utils \
+            gcc-12-aarch64-linux-gnu binutils-aarch64-linux-gnu device-tree-compiler python3
+          aarch64-linux-gnu-gcc-12 --version | head -1
+
+      - name: Clone sources
+        run: |
+          git clone --depth 1 "$KERNEL_REPO" kernel
+          git clone --depth 1 --branch "$SUKISU_TAG" "$SUKISU_REPO" sukisu
+
+      - name: Integrate SukiSU
+        working-directory: kernel
+        run: |
+          ln -sfn "$(realpath --relative-to=drivers ../sukisu/kernel)" drivers/kernelsu
+          grep -q 'kernelsu' drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
+          grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || printf '\nsource "drivers/kernelsu/Kconfig"\n' >> drivers/Kconfig
+          test -f drivers/kernelsu/Kconfig && echo "symlink OK"
+
+      - name: Configure (builtin)
+        working-directory: kernel
+        run: |
+          set -e
+          cp ../configs/rg52mini_defconfig .config
+          scripts/config --set-str LOCALVERSION "$LOCALVER"
+          scripts/config --disable LOCALVERSION_AUTO
+          scripts/config --enable KALLSYMS
+          scripts/config --enable KALLSYMS_ALL
+          scripts/config --enable KPROBES
+          scripts/config --enable MODULES
+          scripts/config --enable EXT4_FS
+          scripts/config --enable KSU_MANUAL_SU
+          scripts/config --disable KPM
+          scripts/config --enable KSU
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=aarch64-linux-gnu-gcc-12 olddefconfig
+          echo "===== config ====="
+          grep -E '^CONFIG_(KSU|KSU_MANUAL_SU|KALLSYMS|KALLSYMS_ALL|KPROBES|MODULES|EXT4_FS|LOCALVERSION|MODVERSIONS)=' .config
+          grep -q '^CONFIG_KSU=y' .config
+          grep -q '^CONFIG_KALLSYMS_ALL=y' .config
+
+      - name: Build Image
+        working-directory: kernel
+        run: make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=aarch64-linux-gnu-gcc-12 -j"$(nproc)" Image
+
+      - name: Verify & collect
+        working-directory: kernel
+        run: |
+          set -e
+          ls -l arch/arm64/boot/Image
+          VSTR=$(strings arch/arm64/boot/Image | grep -m1 -o 'Linux version [0-9][^ ]*')
+          echo "kernel version: $VSTR"
+          echo "$VSTR" | grep -q "5.10.226${LOCALVER}" || { echo "版本串不符，失败"; exit 1; }
+          if grep -qE ' [A-Za-z] sys_call_table$' System.map; then
+            echo "sys_call_table PRESENT"
+          else
+            echo "System.map 缺 sys_call_table，KALLSYMS_ALL 未生效"; exit 1
+          fi
+          mkdir -p ../out-image
+          cp arch/arm64/boot/Image ../out-image/Image
+          cp System.map ../out-image/System.map
+          cp .config ../out-image/.config
+          ls -lh ../out-image
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel-image
+          path: out-image/
+          retention-days: 14
