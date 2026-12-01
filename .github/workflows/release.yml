@@ -1,0 +1,110 @@
+name: Publish Release
+
+# 复用 build.yml 已编译好的 artifact，不重新编译。
+# 触发：推送本文件 / 手动 Run workflow
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/release.yml'
+
+permissions:
+  contents: write
+
+env:
+  BUILD_RUN_ID: 46685611589
+  ARTIFACT_NAME: kernel-image
+  RELEASE_TAG: v3.0.0
+  RELEASE_NAME: SukiSU Nova v3.0.0 内核 (Pocket AIS / RK3562)
+
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download kernel artifact from build run
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          run-id: ${{ env.BUILD_RUN_ID }}
+          repository: ${{ github.repository }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: dist
+
+      - name: Inspect and checksum
+        run: |
+          set -e
+          ls -l dist
+          cd dist
+          test -f Image || { echo "Image not found"; exit 1; }
+          test -f System.map || { echo "System.map not found"; exit 1; }
+          # 版本串与符号表校验，防止发出错的内核
+          VER=$(strings Image | grep -o 'Linux version 5\.10\.226[^ ]*' | head -1)
+          echo "kernel string: $VER"
+          echo "$VER" | grep -q '5.10.226-rg52mini-ngp45ht' || { echo "version mismatch"; exit 1; }
+          grep -q ' sys_call_table$' System.map || { echo "sys_call_table missing"; exit 1; }
+          sha256sum Image System.map > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Copy helper scripts
+        run: |
+          cp flash-kernel.sh rollback-kernel.sh dist/ 2>/dev/null || true
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_NAME }}
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: false
+          files: |
+            dist/Image
+            dist/System.map
+            dist/SHA256SUMS.txt
+            dist/flash-kernel.sh
+            dist/rollback-kernel.sh
+          body: |
+            ## 内核信息
+
+            | 项 | 值 |
+            |---|---|
+            | 设备 | Pocket AIS (RK3562, 2GB/4GB eMMC, 1024x768) |
+            | 内核版本 | `5.10.226-rg52mini-ngp45ht` |
+            | 驱动 | SukiSU Nova v3.0.0 (version 30007 / uapi 6) |
+            | 模式 | built-in（编译进 Image，非 LKM） |
+            | 源码 | [bmdhacks/kernel_rk3562](https://github.com/bmdhacks/kernel_rk3562) + SukiSU v3.0.0 |
+            | 系统 | LineageOS 22 GSI (Android 14)，运行于 TF 卡 |
+
+            ## 相对官方内核的改动
+
+            - 开启 `CONFIG_KSU=y`（SukiSU 内置模式）
+            - 开启 `CONFIG_KALLSYMS_ALL=y`（原内核缺失，导致 `sys_call_table` 无法解析）
+            - 关闭 `CONFIG_WERROR` / `CONFIG_GCC_PLUGINS`（仅为兼容 Ubuntu gcc-12 交叉编译）
+            - `CONFIG_LOCALVERSION=-rg52mini-ngp45ht`，`LOCALVERSION_AUTO` 关闭，版本串与设备严格一致
+
+            ## 刷入方法
+
+            1. 备份现有内核：`cp /mnt/boot/Image /data/boot_backup/Image.orig`
+            2. `mount -o remount,rw /mnt/boot`
+            3. `cp Image /mnt/boot/Image && sync`
+            4. 校验：`sha256sum /mnt/boot/Image` 与 `SHA256SUMS.txt` 一致
+            5. 重启
+
+            或直接使用包内 `flash-kernel.sh`（自动备份、核算空间、写入后 md5 校验，失败自动回滚）。
+
+            ## 刷入后
+
+            1. 安装 SukiSU 管理器 `com.sukisu.nova` v3.0.0
+            2. 替换 `/data/adb/ksud` 为 SukiSU 的 3.0.0 版本
+            3. 装元模块 `meta-overlayfs`（否则模块的 `system/` 不会挂载）
+
+            ## 注意
+
+            - 本内核不含 `CONFIG_KPM`，KPM 内核扩展模块不可用
+            - 不要替换 `rk3562-*.dtb`，屏幕/按键/WiFi 适配由 dtb 决定
+            - 系统装在 TF 卡上（`mmcblk1`），eMMC 保留原厂 AisRock，刷坏可直接读卡器改回
